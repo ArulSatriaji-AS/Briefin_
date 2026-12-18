@@ -42,7 +42,7 @@ interface RecordingDetailViewProps {
   isTranscribing: boolean;
   transcribeProgress: string;
   transcribeError: string | null;
-  onRetryTranscribe: () => void;
+  onRetryTranscribe: (forceChunked?: boolean) => void;
   onBack: () => void;
   onPatchRecording: (patch: Partial<RecordingRecord>) => Promise<void>;
   onDeleteAudioOnly: () => Promise<void>;
@@ -614,7 +614,8 @@ export const RecordingDetailView: React.FC<RecordingDetailViewProps> = ({
             isTranscribing={isTranscribing}
             transcribeProgress={transcribeProgress}
             transcribeError={transcribeError}
-            onRetryTranscribe={onRetryTranscribe}
+            onRetryTranscribe={() => onRetryTranscribe(false)}
+            onRetryTranscribeChunked={() => onRetryTranscribe(true)}
             onSeekAndPlay={handleSeekAndPlay}
             onUpdateSegmentContent={handleUpdateSegmentContent}
             onRenameSpeakerBulk={handleRenameSpeakerBulk}

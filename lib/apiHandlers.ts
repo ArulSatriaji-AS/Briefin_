@@ -1,9 +1,12 @@
+import crypto from 'node:crypto';
 import { del, put } from '@vercel/blob';
 import { ensureSchema, isTursoConfigured, testTursoConnection } from './db.js';
 import {
   analyzeTranscriptWithGemini,
+  fetchAudioFromVercelBlob,
   GeminiApiError,
-  getGeminiModel,
+  getSafeGeminiModelLabel,
+  isAllowedRemoteAudioUrl,
   isGeminiConfigured,
   transcribeAudioWithGemini,
   type AnalyzeMode,
@@ -25,7 +28,7 @@ export async function handleHealth() {
   const tursoConnected = await testTursoConnection();
   const blobConfigured = isBlobConfigured();
   const geminiConfigured = isGeminiConfigured();
-  const geminiModel = getGeminiModel();
+  const geminiModel = getSafeGeminiModelLabel();
   const storageMode = tursoConnected ? 'cloud' : 'local';
 
   let message = 'Mode Lokal Aktif (IndexedDB)';
@@ -94,6 +97,7 @@ export async function handleListRecordings(query?: string) {
 }
 
 export async function handleUpsertRecording(payload: RecordingRecord) {
+  const startMs = Date.now();
   const db = await ensureSchema();
   if (!db) {
     return { ok: true, localOnly: true, id: payload.id };
@@ -177,6 +181,9 @@ export async function handleUpsertRecording(payload: RecordingRecord) {
     }
   }
 
+  console.log(
+    `[turso] Selesai menyimpan rekaman ${payload.id} (${Date.now() - startMs} ms) | segmen=${Array.isArray(payload.segments) ? payload.segments.length : 0}`
+  );
   return { ok: true, localOnly: false, id: payload.id };
 }
 
@@ -346,12 +353,30 @@ export async function handleUploadAudio(params: {
   }
 
   const safeName = (params.filename || `briefin-${params.recordingId}.webm`).replace(/[^a-zA-Z0-9._-]/g, '_');
-  const blob = await put(`recordings/${params.recordingId}/${safeName}`, params.buffer, {
-    access: 'public',
-    contentType: cleanMime,
-    token: process.env.BLOB_READ_WRITE_TOKEN,
-    addRandomSuffix: true,
-  });
+  const pathname = `recordings/${params.recordingId}/${safeName}`;
+  const token = process.env.BLOB_READ_WRITE_TOKEN;
+
+  let blob;
+  try {
+    blob = await put(pathname, params.buffer, {
+      access: 'private',
+      contentType: cleanMime,
+      token,
+      addRandomSuffix: true,
+    });
+  } catch (privateErr) {
+    const msg = privateErr instanceof Error ? privateErr.message : String(privateErr);
+    if (/public store|cannot use private/i.test(msg)) {
+      blob = await put(pathname, params.buffer, {
+        access: 'public',
+        contentType: cleanMime,
+        token,
+        addRandomSuffix: true,
+      });
+    } else {
+      throw privateErr;
+    }
+  }
 
   return {
     ok: true,
@@ -361,7 +386,88 @@ export async function handleUploadAudio(params: {
   };
 }
 
+export async function handleFetchPrivateAudio(params: {
+  recordingId?: string;
+  url?: string;
+}): Promise<{ buffer: Buffer; contentType: string }> {
+  let targetUrl = params.url?.trim() || '';
+  if (!targetUrl && params.recordingId) {
+    const rec = await handleGetRecordingById(params.recordingId);
+    targetUrl = rec.recording?.audio_url || '';
+  }
+  if (!targetUrl || !isAllowedRemoteAudioUrl(targetUrl)) {
+    throw new GeminiApiError('URL audio rekaman tidak tersedia atau tidak valid.', 404, 'AUDIO_NOT_FOUND');
+  }
+  const fetched = await fetchAudioFromVercelBlob(targetUrl);
+  return {
+    buffer: fetched.buffer,
+    contentType: fetched.mimeType || 'audio/webm',
+  };
+}
+
+async function saveTranscriptSegmentsToTurso(
+  recordingId: string,
+  segments: Array<{ start_sec: number; end_sec: number; speaker_label: string; content: string }>,
+  options: { replaceExisting: boolean; seqOffset: number; markReady: boolean }
+): Promise<{ saved: boolean; count: number }> {
+  if (!isTursoConfigured()) {
+    return { saved: false, count: 0 };
+  }
+  const tursoStart = Date.now();
+  console.log(
+    `[transcribe][turso] Mulai menyimpan ${segments.length} segmen ke Turso | recordingId=${recordingId} | mode=${options.replaceExisting ? 'replace' : 'append'}`
+  );
+  try {
+    const db = await ensureSchema();
+    if (!db) {
+      return { saved: false, count: 0 };
+    }
+    const statements: Array<{ sql: string; args: Array<string | number> }> = [];
+    if (options.replaceExisting) {
+      statements.push({
+        sql: `DELETE FROM transcript_segments WHERE recording_id = ?`,
+        args: [recordingId],
+      });
+    }
+    segments.forEach((seg, idx) => {
+      statements.push({
+        sql: `INSERT INTO transcript_segments (id, recording_id, seq, start_sec, end_sec, speaker_label, content)
+              VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        args: [
+          crypto.randomUUID(),
+          recordingId,
+          options.seqOffset + idx,
+          Number(seg.start_sec || 0),
+          Number(seg.end_sec || 0),
+          seg.speaker_label || 'Pembicara 1',
+          seg.content || '',
+        ],
+      });
+    });
+    if (options.markReady) {
+      statements.push({
+        sql: `UPDATE recordings SET status = 'ready', updated_at = ? WHERE id = ?`,
+        args: [new Date().toISOString(), recordingId],
+      });
+    }
+    if (statements.length > 0) {
+      await db.batch(statements, 'write');
+    }
+    console.log(
+      `[transcribe][turso] Selesai menyimpan ${segments.length} segmen ke Turso (${Date.now() - tursoStart} ms) | recordingId=${recordingId}`
+    );
+    return { saved: true, count: segments.length };
+  } catch (err) {
+    console.error(
+      `[transcribe][turso] Gagal menyimpan transkrip ke Turso (${Date.now() - tursoStart} ms) | recordingId=${recordingId}:`,
+      err
+    );
+    return { saved: false, count: 0 };
+  }
+}
+
 export async function handleTranscribe(body: {
+  recordingId?: string;
   base64Audio?: string;
   audioUrl?: string;
   mimeType?: string;
@@ -369,16 +475,53 @@ export async function handleTranscribe(body: {
   durationHintSec?: number;
   glossary?: GlossaryTerm[];
   speakerHints?: string[];
+  isChunked?: boolean;
+  chunkIndex?: number;
+  totalChunks?: number;
+  seqOffset?: number;
+  persistSegments?: boolean;
 }) {
+  let resolvedAudioUrl = body.audioUrl?.trim() || undefined;
+  let resolvedMimeType = body.mimeType || 'audio/webm';
+  let resolvedDuration = body.durationHintSec;
+
+  if (!resolvedAudioUrl && !body.base64Audio && body.recordingId) {
+    const lookupStart = Date.now();
+    const found = await handleGetRecordingById(body.recordingId);
+    console.log(
+      `[transcribe][turso] Lookup metadata rekaman (${Date.now() - lookupStart} ms) | recordingId=${body.recordingId} | hasAudioUrl=${Boolean(found.recording?.audio_url)}`
+    );
+    if (found.recording?.audio_url) {
+      resolvedAudioUrl = found.recording.audio_url;
+      if (!body.mimeType && found.recording.mime_type) {
+        resolvedMimeType = found.recording.mime_type;
+      }
+      if (!resolvedDuration && found.recording.duration_sec) {
+        resolvedDuration = found.recording.duration_sec;
+      }
+    }
+  }
+
   const segments = await transcribeAudioWithGemini({
     base64Audio: body.base64Audio,
-    audioUrl: body.audioUrl,
-    mimeType: body.mimeType || 'audio/webm',
+    audioUrl: resolvedAudioUrl,
+    mimeType: resolvedMimeType,
     offsetSec: body.offsetSec,
-    durationHintSec: body.durationHintSec,
+    durationHintSec: resolvedDuration,
     glossary: body.glossary,
     speakerHints: body.speakerHints,
   });
+
+  if (body.recordingId && body.persistSegments !== false) {
+    const isChunked = Boolean(body.isChunked);
+    const chunkIdx = typeof body.chunkIndex === 'number' ? body.chunkIndex : 0;
+    const totalChunks = typeof body.totalChunks === 'number' ? body.totalChunks : 1;
+    await saveTranscriptSegmentsToTurso(body.recordingId, segments, {
+      replaceExisting: !isChunked || chunkIdx === 0,
+      seqOffset: Number(body.seqOffset || 0),
+      markReady: !isChunked || chunkIdx + 1 >= totalChunks,
+    });
+  }
 
   return { ok: true, segments };
 }
@@ -459,17 +602,19 @@ export function formatApiError(err: unknown): { status: number; body: Record<str
         ok: false,
         code: err.code,
         error: err.message,
+        detail: err.detail || err.message,
         retryAfterSec: err.retryAfterSec,
       },
     };
   }
-  const message = err instanceof Error ? err.message : 'Terjadi kesalahan pada server.';
+  const message = err instanceof Error ? err.message : String(err || 'Terjadi kesalahan pada server.');
   return {
     status: 500,
     body: {
       ok: false,
       code: 'INTERNAL_ERROR',
       error: message,
+      detail: err instanceof Error ? err.stack?.slice(0, 350) || message : message,
     },
   };
 }

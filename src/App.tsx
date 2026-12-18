@@ -93,24 +93,44 @@ export default function App() {
   }, [refreshAllData]);
 
   const runTranscriptionForRecording = useCallback(
-    async (rec: RecordingRecord, blob: Blob, speakerHints?: string[]) => {
+    async (
+      rec: RecordingRecord,
+      blob?: Blob | null,
+      speakerHints?: string[],
+      options?: { forceChunked?: boolean }
+    ) => {
       setIsTranscribingId(rec.id);
       setTranscribeProgress('Menyiapkan audio untuk transkripsi utuh...');
       setTranscribeError(null);
 
+      let latestRec = rec;
       try {
         const segments = await transcribeBlobWithChunking({
           recordingId: rec.id,
           blob,
           audioUrl: rec.audio_url,
+          mimeType: rec.mime_type,
           durationSec: rec.duration_sec,
           glossary,
           speakerHints,
+          canUploadToCloud: settings.saveAudioToCloud && health.blobConfigured,
+          forceChunked: options?.forceChunked,
+          onAudioUrlResolved: async (uploadedUrl) => {
+            latestRec = { ...latestRec, audio_url: uploadedUrl, updated_at: new Date().toISOString() };
+            await patchRecordingRemote(rec.id, { audio_url: uploadedUrl });
+            setSelectedRecording((prev) => (prev?.id === rec.id ? { ...prev, audio_url: uploadedUrl } : prev));
+            setRecordings((prev) => prev.map((r) => (r.id === rec.id ? { ...r, audio_url: uploadedUrl } : r)));
+          },
+          onDownloadedBlob: async (downloadedBlob) => {
+            if (settings.keepLocalAudioCache) {
+              await saveLocalAudioBlob(rec.id, downloadedBlob);
+            }
+          },
           onProgress: (msg) => setTranscribeProgress(msg),
         });
 
         const updated: RecordingRecord = {
-          ...rec,
+          ...latestRec,
           status: 'ready',
           segments,
           updated_at: new Date().toISOString(),
@@ -126,7 +146,7 @@ export default function App() {
             ? err.message
             : 'Transkripsi gagal diproses.';
         setTranscribeError(msg);
-        const errored: RecordingRecord = { ...rec, status: 'error', updated_at: new Date().toISOString() };
+        const errored: RecordingRecord = { ...latestRec, status: 'error', updated_at: new Date().toISOString() };
         await persistRecording(errored);
         setSelectedRecording((prev) => (prev?.id === rec.id ? errored : prev));
       } finally {
@@ -134,7 +154,7 @@ export default function App() {
         setTranscribeProgress('');
       }
     },
-    [glossary]
+    [glossary, health.blobConfigured, settings.keepLocalAudioCache, settings.saveAudioToCloud]
   );
 
   const finalizeAudioAndTranscribe = useCallback(
@@ -267,18 +287,15 @@ export default function App() {
     });
   };
 
-  const handleRetryTranscribeSelected = async () => {
+  const handleRetryTranscribeSelected = async (forceChunked?: boolean) => {
     if (!selectedRecording) return;
-    let blob = await getLocalAudioBlob(selectedRecording.id);
-    if (!blob && selectedRecording.audio_url) {
-      const resp = await fetch(selectedRecording.audio_url);
-      blob = await resp.blob();
-    }
-    if (!blob) {
+    const blob = await getLocalAudioBlob(selectedRecording.id);
+    if (!blob && !selectedRecording.audio_url && !health.tursoConnected) {
       setTranscribeError('Berkas audio lokal/cloud tidak tersedia lagi untuk ditranskripsi ulang.');
       return;
     }
-    await runTranscriptionForRecording(selectedRecording, blob);
+    const shouldChunk = Boolean(forceChunked) || Boolean(transcribeError?.includes('504'));
+    await runTranscriptionForRecording(selectedRecording, blob, undefined, { forceChunked: shouldChunk });
   };
 
   const navItems = [

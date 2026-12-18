@@ -10,6 +10,7 @@ import {
   handleAnalyze,
   handleDeleteGlossaryTerm,
   handleDeleteRecording,
+  handleFetchPrivateAudio,
   handleGetRecordingById,
   handleHealth,
   handleListGlossary,
@@ -90,6 +91,21 @@ async function startServer() {
     try {
       const data = await handleDeleteRecording(req.params.id);
       res.json(data);
+    } catch (err) {
+      const { status, body } = formatApiError(err);
+      res.status(status).json(body);
+    }
+  });
+
+  app.get('/api/audio/upload', async (req, res) => {
+    try {
+      const recordingId = typeof req.query.recordingId === 'string' ? req.query.recordingId : undefined;
+      const url = typeof req.query.url === 'string' ? req.query.url : undefined;
+      const { buffer, contentType } = await handleFetchPrivateAudio({ recordingId, url });
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Length', String(buffer.length));
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      res.status(200).send(buffer);
     } catch (err) {
       const { status, body } = formatApiError(err);
       res.status(status).json(body);

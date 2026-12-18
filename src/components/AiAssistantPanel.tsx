@@ -13,6 +13,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { ActionItem, AiOutputItem, GlossaryTerm, RecordingRecord } from '../types/briefin';
+import { ApiClientError, parseApiResponse } from '../utils/storageClient';
 import { MarkdownWithTimestamps } from './MarkdownWithTimestamps';
 
 type AiTab = 'summary' | 'simple_explain' | 'action_items' | 'qa';
@@ -109,13 +110,14 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           chatHistory,
         }),
       });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        if (res.status === 429 && data.retryAfterSec) {
-          setRetryCountdown(Number(data.retryAfterSec));
-        }
-        throw new Error(data.error || 'Gagal memproses analisis AI.');
-      }
+      const data = await parseApiResponse<{
+        ok?: boolean;
+        markdown: string;
+        actionItems?: Array<{ task: string; owner?: string; due_date?: string }>;
+        error?: string;
+        detail?: string;
+        retryAfterSec?: number;
+      }>(res, 'Gagal memproses analisis AI.');
 
       const kindMap: Record<typeof mode, AiOutputItem['kind']> = {
         summary: 'summary',
@@ -155,6 +157,9 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       };
       await onSaveAiOutput(newOutput);
     } catch (err) {
+      if (err instanceof ApiClientError && err.status === 429 && err.retryAfterSec) {
+        setRetryCountdown(Number(err.retryAfterSec));
+      }
       setErrorMsg(err instanceof Error ? err.message : 'Terjadi kendala saat menghubungi Briefin AI.');
     } finally {
       setIsLoading(false);

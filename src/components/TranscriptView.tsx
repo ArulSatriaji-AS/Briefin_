@@ -20,6 +20,7 @@ interface TranscriptViewProps {
   transcribeProgress: string;
   transcribeError: string | null;
   onRetryTranscribe: () => void;
+  onRetryTranscribeChunked?: () => void;
   onSeekAndPlay: (seconds: number) => void;
   onUpdateSegmentContent: (segmentId: string, newContent: string) => void;
   onRenameSpeakerBulk: (oldName: string, newName: string) => void;
@@ -33,6 +34,7 @@ export const TranscriptView: React.FC<TranscriptViewProps> = ({
   transcribeProgress,
   transcribeError,
   onRetryTranscribe,
+  onRetryTranscribeChunked,
   onSeekAndPlay,
   onUpdateSegmentContent,
   onRenameSpeakerBulk,
@@ -214,7 +216,7 @@ export const TranscriptView: React.FC<TranscriptViewProps> = ({
               <p className="mt-0.5 text-xs text-amber-800">{transcribeError}</p>
             </div>
           </div>
-          <div>
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={onRetryTranscribe}
@@ -223,6 +225,16 @@ export const TranscriptView: React.FC<TranscriptViewProps> = ({
               <RefreshCw className="h-3.5 w-3.5" />
               Coba Transkripsi Lagi
             </button>
+            {onRetryTranscribeChunked && (
+              <button
+                type="button"
+                onClick={onRetryTranscribeChunked}
+                className="inline-flex items-center gap-1.5 rounded-full bg-white border border-amber-300 px-4 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Proses Mode Potongan Audio
+              </button>
+            )}
           </div>
         </div>
       )}

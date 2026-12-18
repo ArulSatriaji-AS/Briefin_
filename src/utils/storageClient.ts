@@ -12,11 +12,89 @@ import {
   saveLocalRecording,
 } from './indexedDb';
 
+export class ApiClientError extends Error {
+  status: number;
+  code?: string;
+  retryAfterSec?: number;
+
+  constructor(message: string, status = 500, code?: string, retryAfterSec?: number) {
+    super(message);
+    this.name = 'ApiClientError';
+    this.status = status;
+    this.code = code;
+    this.retryAfterSec = retryAfterSec;
+  }
+}
+
+export interface ApiBaseShape {
+  ok?: boolean;
+  error?: string;
+  detail?: string;
+  code?: string;
+  retryAfterSec?: number;
+}
+
+export async function parseSafeJson<T>(res: Response): Promise<{ parsed: T | null; rawText: string; snippet: string }> {
+  const rawText = await res.text();
+  const snippet = rawText.replace(/\s+/g, ' ').trim().slice(0, 220);
+  if (!rawText.trim()) {
+    return { parsed: null, rawText, snippet: '' };
+  }
+  try {
+    return { parsed: JSON.parse(rawText) as T, rawText, snippet };
+  } catch {
+    return { parsed: null, rawText, snippet };
+  }
+}
+
+export async function parseApiResponse<T extends ApiBaseShape>(res: Response, fallbackError: string): Promise<T> {
+  const { parsed, rawText, snippet } = await parseSafeJson<T>(res);
+
+  if (
+    res.status === 504 ||
+    (!parsed && /504|timed out|task timed out|function_invocation_timeout/i.test(rawText))
+  ) {
+    throw new ApiClientError(
+      'Waktu proses server habis (504). Coba proses ulang dengan mode potongan audio.',
+      504,
+      'TIMEOUT'
+    );
+  }
+
+  if (!parsed || typeof parsed !== 'object') {
+    const statusLabel = `HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ''}`;
+    throw new ApiClientError(
+      snippet ? `${statusLabel}: ${snippet}` : `${statusLabel}: ${fallbackError}`,
+      res.status,
+      'NON_JSON_RESPONSE'
+    );
+  }
+
+  if (!res.ok || parsed.ok === false) {
+    const baseMsg = parsed.error || fallbackError;
+    const detailClean = parsed.detail?.replace(/\s+/g, ' ').trim();
+    const detailPart =
+      detailClean && detailClean !== baseMsg && !baseMsg.includes(detailClean.slice(0, 40))
+        ? ` — ${detailClean.slice(0, 180)}`
+        : '';
+    throw new ApiClientError(
+      `[HTTP ${res.status}] ${baseMsg}${detailPart}`,
+      res.status,
+      parsed.code,
+      parsed.retryAfterSec
+    );
+  }
+
+  return parsed;
+}
+
 export async function fetchHealthStatus(): Promise<HealthStatus> {
   try {
     const res = await fetch('/api/health');
-    if (!res.ok) throw new Error('Health check gagal');
-    return (await res.json()) as HealthStatus;
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const { parsed } = await parseSafeJson<HealthStatus>(res);
+    if (!parsed) throw new Error('Invalid JSON');
+    return parsed;
   } catch {
     return {
       ok: true,
@@ -35,12 +113,11 @@ export async function loadAllRecordings(): Promise<RecordingRecord[]> {
   try {
     const res = await fetch('/api/recordings');
     if (!res.ok) return local;
-    const data = (await res.json()) as { localOnly?: boolean; recordings?: RecordingRecord[] };
-    if (data.localOnly || !Array.isArray(data.recordings)) {
+    const { parsed: data } = await parseSafeJson<{ localOnly?: boolean; recordings?: RecordingRecord[] }>(res);
+    if (!data || data.localOnly || !Array.isArray(data.recordings)) {
       return local;
     }
 
-    // Merge remote metadata with any local-only records or richer local fields
     const byId = new Map<string, RecordingRecord>();
     for (const r of local) byId.set(r.id, r);
     for (const remote of data.recordings) {
@@ -67,8 +144,8 @@ export async function loadRecordingDetail(id: string): Promise<RecordingRecord |
   try {
     const res = await fetch(`/api/recordings/${encodeURIComponent(id)}`);
     if (!res.ok) return local || null;
-    const data = (await res.json()) as { localOnly?: boolean; recording?: RecordingRecord | null };
-    if (data.localOnly || !data.recording) {
+    const { parsed: data } = await parseSafeJson<{ localOnly?: boolean; recording?: RecordingRecord | null }>(res);
+    if (!data || data.localOnly || !data.recording) {
       return local || null;
     }
     await saveLocalRecording(data.recording);
@@ -133,9 +210,8 @@ export async function uploadAudioToCloudIfEnabled(
   await saveLocalAudioBlob(recordingId, blob);
   if (!saveToCloud) return null;
 
-  // Batas aman serverless body upload (~3.8 MB base64-encoded ~ 2.7MB raw).
-  // Rekaman sangat besar tetap tersimpan lokal atau diunggah jika dalam batas.
-  if (blob.size > 3.2 * 1024 * 1024) {
+  // Batas aman body POST serverless Vercel (~3.0 MB raw -> ~4.0 MB base64)
+  if (blob.size > 3.0 * 1024 * 1024) {
     return null;
   }
 
@@ -152,8 +228,8 @@ export async function uploadAudioToCloudIfEnabled(
       }),
     });
     if (!res.ok) return null;
-    const data = (await res.json()) as { localOnly?: boolean; audioUrl?: string | null };
-    return data.audioUrl || null;
+    const { parsed: data } = await parseSafeJson<{ localOnly?: boolean; audioUrl?: string | null }>(res);
+    return data?.audioUrl || null;
   } catch {
     return null;
   }
@@ -166,6 +242,9 @@ export async function resolvePlayableAudioUrl(recording: RecordingRecord): Promi
     return URL.createObjectURL(localBlob);
   }
   if (recording.audio_url) {
+    if (recording.audio_url.includes('.private.blob.vercel-storage.com')) {
+      return `/api/audio/upload?recordingId=${encodeURIComponent(recording.id)}&url=${encodeURIComponent(recording.audio_url)}`;
+    }
     return recording.audio_url;
   }
   return null;
@@ -176,8 +255,8 @@ export async function loadGlossaryTerms(): Promise<GlossaryTerm[]> {
   try {
     const res = await fetch('/api/glossary');
     if (!res.ok) return local;
-    const data = (await res.json()) as { localOnly?: boolean; terms?: GlossaryTerm[] };
-    if (data.localOnly || !Array.isArray(data.terms)) {
+    const { parsed: data } = await parseSafeJson<{ localOnly?: boolean; terms?: GlossaryTerm[] }>(res);
+    if (!data || data.localOnly || !Array.isArray(data.terms)) {
       return local;
     }
     for (const term of data.terms) {
@@ -224,76 +303,174 @@ export function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
+interface TranscribeApiResponse extends ApiBaseShape {
+  segments?: Array<{ start_sec: number; end_sec: number; speaker_label: string; content: string }>;
+}
+
+const LONG_AUDIO_THRESHOLD_SEC = 90;
+const CHUNK_DURATION_SEC = 60;
+const SAFE_SINGLE_INLINE_BYTES = 2.2 * 1024 * 1024;
+
+async function fetchAudioBlobFromServerProxy(recordingId: string, audioUrl?: string | null): Promise<Blob> {
+  const params = new URLSearchParams({ recordingId });
+  if (audioUrl) {
+    params.set('url', audioUrl);
+  }
+  const resp = await fetch(`/api/audio/upload?${params.toString()}`);
+  if (!resp.ok) {
+    const { parsed, snippet } = await parseSafeJson<ApiBaseShape>(resp);
+    const errMsg = parsed?.error || snippet || `HTTP ${resp.status}`;
+    throw new ApiClientError(
+      `Gagal mengunduh audio cloud untuk mode potongan (HTTP ${resp.status}): ${errMsg}`,
+      resp.status,
+      parsed?.code || 'AUDIO_PROXY_ERROR'
+    );
+  }
+  return await resp.blob();
+}
+
 /**
- * Mengirim audio untuk ditranskripsi ke /api/ai/transcribe.
- * Mendukung pemotongan otomatis (chunking) via AudioContext -> WAV 16kHz mono terkompresi
- * untuk audio berdurasi panjang atau melebihi batas body serverless Vercel.
+ * Mengirim permintaan transkripsi ke /api/ai/transcribe.
+ * - Jika durasi > 90 detik, ukuran > 2.2MB, atau forceChunked aktif: pecah menjadi segmen 60 detik
+ *   16kHz Mono WAV (~1.8MB) via AudioContext/decodeAudioData agar cepat dan bebas timeout 60 detik Vercel.
+ * - Jika rekaman singkat (<= 90 detik): kirim langsung via audioUrl Private Blob atau inline data.
  */
 export async function transcribeBlobWithChunking(params: {
   recordingId: string;
-  blob: Blob;
+  blob?: Blob | null;
   audioUrl?: string | null;
+  mimeType?: string;
   durationSec: number;
   glossary: GlossaryTerm[];
   speakerHints?: string[];
+  canUploadToCloud?: boolean;
+  forceChunked?: boolean;
+  onAudioUrlResolved?: (url: string) => Promise<void> | void;
+  onDownloadedBlob?: (blob: Blob) => Promise<void> | void;
   onProgress?: (label: string) => void;
 }): Promise<TranscriptSegment[]> {
-  const MAX_DIRECT_BYTES = 2.6 * 1024 * 1024; // ~3.5MB base64
+  let resolvedAudioUrl = params.audioUrl?.trim() || null;
+  let workingBlob = params.blob || null;
 
-  // Jalur 1: Jika sudah ada audio_url cloud (Vercel Blob) atau ukuran blob <= 2.6MB
-  if (params.blob.size <= MAX_DIRECT_BYTES) {
-    params.onProgress?.('Mentranskripsi rekaman dengan AI...');
-    const base64Audio = await blobToBase64(params.blob);
+  // Pastikan audio <= 3MB tetap terunggah ke cloud Blob bila diaktifkan untuk pemutaran lintas sesi
+  if (!resolvedAudioUrl && workingBlob && params.canUploadToCloud && workingBlob.size <= 3.0 * 1024 * 1024) {
+    params.onProgress?.('Mengamankan audio ke penyimpanan cloud...');
+    const uploaded = await uploadAudioToCloudIfEnabled(
+      params.recordingId,
+      workingBlob,
+      `${params.recordingId}.webm`,
+      true
+    );
+    if (uploaded) {
+      resolvedAudioUrl = uploaded;
+      await params.onAudioUrlResolved?.(uploaded);
+    }
+  }
+
+  const shouldUseChunkedFlow =
+    Boolean(params.forceChunked) ||
+    params.durationSec > LONG_AUDIO_THRESHOLD_SEC ||
+    Boolean(workingBlob && workingBlob.size > SAFE_SINGLE_INLINE_BYTES);
+
+  if (shouldUseChunkedFlow) {
+    if (!workingBlob) {
+      params.onProgress?.('Mengunduh audio dari cloud untuk mode potongan...');
+      workingBlob = await fetchAudioBlobFromServerProxy(params.recordingId, resolvedAudioUrl);
+      await params.onDownloadedBlob?.(workingBlob);
+    }
+
+    params.onProgress?.('Menyiapkan potongan audio 60 detik agar cepat & bebas timeout...');
+    const chunks = await sliceAudioBlobToWavChunks(workingBlob, CHUNK_DURATION_SEC);
+    const allSegments: TranscriptSegment[] = [];
+    let seqCursor = 0;
+
+    for (let i = 0; i < chunks.length; i++) {
+      params.onProgress?.(`Memproses bagian ${i + 1}/${chunks.length}...`);
+      const chunk = chunks[i];
+      const base64Audio = await blobToBase64(chunk.wavBlob);
+      const res = await fetch('/api/ai/transcribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          recordingId: params.recordingId,
+          base64Audio,
+          mimeType: 'audio/wav',
+          offsetSec: chunk.offsetSec,
+          durationHintSec: chunk.durationSec,
+          glossary: params.glossary,
+          speakerHints: params.speakerHints,
+          isChunked: true,
+          chunkIndex: i,
+          totalChunks: chunks.length,
+          seqOffset: seqCursor,
+        }),
+      });
+      const data = await parseApiResponse<TranscribeApiResponse>(
+        res,
+        `Transkripsi bagian ${i + 1}/${chunks.length} gagal.`
+      );
+      const mapped = mapSegments(params.recordingId, data.segments || [], seqCursor);
+      seqCursor += mapped.length;
+      allSegments.push(...mapped);
+    }
+
+    return allSegments;
+  }
+
+  // Jalur Cepat Rekaman Singkat (<= 90 detik): gunakan audioUrl Private Blob
+  if (resolvedAudioUrl) {
+    params.onProgress?.('Mentranskripsi rekaman dari cloud dengan AI...');
     const res = await fetch('/api/ai/transcribe', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        base64Audio,
-        mimeType: params.blob.type || 'audio/webm',
+        recordingId: params.recordingId,
+        audioUrl: resolvedAudioUrl,
+        mimeType: params.mimeType || workingBlob?.type || 'audio/webm',
         durationHintSec: params.durationSec,
         glossary: params.glossary,
         speakerHints: params.speakerHints,
       }),
     });
-    const data = await res.json();
-    if (!res.ok || !data.ok) {
-      throw new ApiClientError(data.error || 'Transkripsi gagal.', res.status, data.code, data.retryAfterSec);
-    }
+    const data = await parseApiResponse<TranscribeApiResponse>(res, 'Transkripsi gagal.');
     return mapSegments(params.recordingId, data.segments || [], 0);
   }
 
-  // Jalur 2: Chunking otomatis menjadi potongan 90 detik 16kHz Mono WAV ringan
-  params.onProgress?.('Memecah audio panjang menjadi beberapa segmen...');
-  const chunks = await sliceAudioBlobToWavChunks(params.blob, 90);
-  const allSegments: TranscriptSegment[] = [];
-  let seqCursor = 0;
-
-  for (let i = 0; i < chunks.length; i++) {
-    params.onProgress?.(`Mentranskripsi bagian ${i + 1} dari ${chunks.length}...`);
-    const chunk = chunks[i];
-    const base64Audio = await blobToBase64(chunk.wavBlob);
+  // Jika tidak ada blob lokal maupun audioUrl eksplisit, coba lookup recordingId di server (Turso)
+  if (!workingBlob) {
+    params.onProgress?.('Mengambil referensi audio dari server...');
     const res = await fetch('/api/ai/transcribe', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        base64Audio,
-        mimeType: 'audio/wav',
-        offsetSec: chunk.offsetSec,
-        durationHintSec: chunk.durationSec,
+        recordingId: params.recordingId,
+        mimeType: params.mimeType || 'audio/webm',
+        durationHintSec: params.durationSec,
         glossary: params.glossary,
         speakerHints: params.speakerHints,
       }),
     });
-    const data = await res.json();
-    if (!res.ok || !data.ok) {
-      throw new ApiClientError(data.error || 'Transkripsi potongan gagal.', res.status, data.code, data.retryAfterSec);
-    }
-    const mapped = mapSegments(params.recordingId, data.segments || [], seqCursor);
-    seqCursor += mapped.length;
-    allSegments.push(...mapped);
+    const data = await parseApiResponse<TranscribeApiResponse>(res, 'Transkripsi gagal.');
+    return mapSegments(params.recordingId, data.segments || [], 0);
   }
 
-  return allSegments;
+  // Jalur Inline Rekaman Singkat Lokal (<= 90 detik & <= 2.2MB)
+  params.onProgress?.('Mentranskripsi rekaman dengan AI...');
+  const base64Audio = await blobToBase64(workingBlob);
+  const res = await fetch('/api/ai/transcribe', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      recordingId: params.recordingId,
+      base64Audio,
+      mimeType: workingBlob.type || params.mimeType || 'audio/webm',
+      durationHintSec: params.durationSec,
+      glossary: params.glossary,
+      speakerHints: params.speakerHints,
+    }),
+  });
+  const data = await parseApiResponse<TranscribeApiResponse>(res, 'Transkripsi gagal.');
+  return mapSegments(params.recordingId, data.segments || [], 0);
 }
 
 function mapSegments(
@@ -355,8 +532,8 @@ function encodePcmToWav(samples: Float32Array, sampleRate: number): Blob {
   writeString(8, 'WAVE');
   writeString(12, 'fmt ');
   view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true); // PCM
-  view.setUint16(22, 1, true); // Mono
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
   view.setUint32(24, sampleRate, true);
   view.setUint32(28, sampleRate * 2, true);
   view.setUint16(32, 2, true);
@@ -372,17 +549,4 @@ function encodePcmToWav(samples: Float32Array, sampleRate: number): Blob {
   }
 
   return new Blob([buffer], { type: 'audio/wav' });
-}
-
-export class ApiClientError extends Error {
-  status: number;
-  code?: string;
-  retryAfterSec?: number;
-
-  constructor(message: string, status = 500, code?: string, retryAfterSec?: number) {
-    super(message);
-    this.status = status;
-    this.code = code;
-    this.retryAfterSec = retryAfterSec;
-  }
 }
