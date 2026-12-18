@@ -9,6 +9,7 @@ import {
   Square,
   UserCheck,
 } from 'lucide-react';
+import type { BookmarkItem } from '../types/briefin';
 import type { RecorderState } from '../hooks/useAudioRecorder';
 import { formatTimeMMSS } from '../utils/exportHelpers';
 import { BrandLogo } from './BrandLogo';
@@ -17,7 +18,7 @@ interface FloatingRecorderCapsuleProps {
   state: RecorderState;
   onPauseResume: () => void;
   onStop: () => void;
-  onBookmark: (label?: string) => void;
+  onBookmark: (label?: string) => BookmarkItem | null | void;
   onSelectSpeaker: (speaker: string) => void;
   onOpenPip: () => Promise<boolean>;
   onOpenStudio: () => void;
@@ -36,6 +37,10 @@ export const FloatingRecorderCapsule: React.FC<FloatingRecorderCapsuleProps> = (
   const [showAddSpeaker, setShowAddSpeaker] = useState(false);
   const [newSpeaker, setNewSpeaker] = useState('');
   const [pipNote, setPipNote] = useState<string | null>(null);
+  const [bookmarkToast, setBookmarkToast] = useState<string | null>(null);
+  const [bookmarkFlash, setBookmarkFlash] = useState(false);
+  const toastTimerRef = useRef<number | null>(null);
+  const flashTimerRef = useRef<number | null>(null);
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
 
   if (!state.isRecording) return null;
@@ -148,6 +153,12 @@ export const FloatingRecorderCapsule: React.FC<FloatingRecorderCapsuleProps> = (
         </div>
       )}
 
+      {bookmarkToast && (
+        <div className="mb-2.5 rounded-xl border border-[#60A5FA]/45 bg-[#2563EB]/25 px-3 py-1.5 text-center text-[11px] font-semibold text-blue-100">
+          {bookmarkToast}
+        </div>
+      )}
+
       {/* Quick Speaker Tag */}
       <div className="mb-3 flex flex-wrap items-center gap-1.5">
         {state.speakerHints.map((sp) => (
@@ -197,12 +208,29 @@ export const FloatingRecorderCapsule: React.FC<FloatingRecorderCapsuleProps> = (
       <div className="grid grid-cols-4 gap-2">
         <button
           type="button"
-          onClick={() => onBookmark('Momen penting')}
+          onClick={() => {
+            const created = onBookmark('Momen penting');
+            if (created === null) return;
+            const sec = created ? created.timestamp_sec : state.elapsedSec;
+            setBookmarkFlash(true);
+            if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
+            flashTimerRef.current = window.setTimeout(() => setBookmarkFlash(false), 420);
+
+            setBookmarkToast(`Ditandai di ${formatTimeMMSS(sec)}`);
+            if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+            toastTimerRef.current = window.setTimeout(() => setBookmarkToast(null), 1500);
+          }}
           title="Tandai momen penting"
-          className="flex min-h-[42px] flex-col items-center justify-center rounded-xl bg-white/10 px-2 py-1.5 text-[11px] font-medium text-slate-100 hover:bg-white/20 transition"
+          className={`flex min-h-[42px] flex-col items-center justify-center rounded-xl px-1.5 py-1.5 text-[11px] font-medium transition-all ${
+            bookmarkFlash
+              ? 'bg-[#2563EB] text-white scale-95 ring-2 ring-[#60A5FA]/50'
+              : 'bg-white/10 text-slate-100 hover:bg-white/20'
+          }`}
         >
-          <Bookmark className="h-4 w-4 text-[#60A5FA]" />
-          <span className="mt-0.5">Tandai</span>
+          <Bookmark className={`h-4 w-4 ${bookmarkFlash ? 'text-white' : 'text-[#60A5FA]'}`} />
+          <span className="mt-0.5 whitespace-nowrap">
+            {state.bookmarks.length > 0 ? `Tandai (${state.bookmarks.length})` : 'Tandai'}
+          </span>
         </button>
 
         <button

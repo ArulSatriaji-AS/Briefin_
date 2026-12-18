@@ -182,7 +182,7 @@ export const StickyAudioPlayer: React.FC<StickyAudioPlayerProps> = ({
             className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-white/10 px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-white/20 transition whitespace-nowrap"
           >
             <Bookmark className="h-3.5 w-3.5 text-amber-400" />
-            Tandai
+            {bookmarks.length > 0 ? `Tandai (${bookmarks.length})` : 'Tandai'}
           </button>
 
           <button

@@ -80,6 +80,7 @@ export function useAudioRecorder(onComplete: (result: RecorderCompletionResult) 
   const isPausedRef = useRef<boolean>(false);
   const silenceSecRef = useRef<number>(0);
   const bookmarksRef = useRef<BookmarkItem[]>([]);
+  const lastBookmarkAtRef = useRef<number>(0);
   const speakerHintsRef = useRef<string[]>(['Pembicara 1', 'Pembicara 2']);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
@@ -303,6 +304,7 @@ export function useAudioRecorder(onComplete: (result: RecorderCompletionResult) 
         isPausedRef.current = false;
         silenceSecRef.current = 0;
         bookmarksRef.current = [];
+        lastBookmarkAtRef.current = 0;
         speakerHintsRef.current = ['Pembicara 1', 'Pembicara 2'];
 
         const startedAt = new Date().toISOString();
@@ -446,8 +448,13 @@ export function useAudioRecorder(onComplete: (result: RecorderCompletionResult) 
     }
   }, []);
 
-  const addBookmark = useCallback((label = '', category: BookmarkCategory = 'catatan') => {
-    if (!activeIdRef.current) return;
+  const addBookmark = useCallback((label = '', category: BookmarkCategory = 'catatan'): BookmarkItem | null => {
+    if (!activeIdRef.current) return null;
+    const now = Date.now();
+    if (now - lastBookmarkAtRef.current < 400) {
+      return null;
+    }
+    lastBookmarkAtRef.current = now;
     const item: BookmarkItem = {
       id: crypto.randomUUID(),
       recording_id: activeIdRef.current,
@@ -457,6 +464,7 @@ export function useAudioRecorder(onComplete: (result: RecorderCompletionResult) 
     };
     bookmarksRef.current = [...bookmarksRef.current, item];
     setState((prev) => ({ ...prev, bookmarks: bookmarksRef.current }));
+    return item;
   }, []);
 
   const selectOrAddSpeaker = useCallback((speakerName: string) => {
@@ -549,9 +557,12 @@ export function useAudioRecorder(onComplete: (result: RecorderCompletionResult) 
         return true;
       }
 
-      const pipWin = await dPip.requestWindow({ width: 340, height: 220 });
+      const pipWin = await dPip.requestWindow({ width: 340, height: 238 });
       pipWindowRef.current = pipWin;
       setState((prev) => ({ ...prev, isPipOpen: true }));
+
+      const initialBmCount = bookmarksRef.current.length;
+      const initialBmText = initialBmCount > 0 ? `Tandai (${initialBmCount})` : 'Tandai';
 
       pipWin.document.title = 'Briefin — Perekam Mengambang';
       pipWin.document.body.style.cssText =
@@ -566,14 +577,15 @@ export function useAudioRecorder(onComplete: (result: RecorderCompletionResult) 
           </div>
           <span id="bf-timer" style="font-family:monospace;font-size:18px;font-weight:700;letter-spacing:0.5px;">00:00</span>
         </div>
-        <div id="bf-wave" style="display:flex;align-items:center;justify-content:center;gap:4px;height:44px;margin:8px 0;"></div>
+        <div id="bf-wave" style="display:flex;align-items:center;justify-content:center;gap:4px;height:40px;margin:6px 0;"></div>
         <div id="bf-alert" style="display:none;font-size:11px;color:#FBBF24;background:rgba(245,158,11,0.15);padding:4px 8px;border-radius:8px;margin-bottom:6px;">
           Audio sunyi terlalu lama — periksa mikrofon.
         </div>
+        <div id="bf-toast" style="display:none;align-items:center;justify-content:center;gap:6px;font-size:11px;font-weight:600;color:#DBEAFE;background:rgba(37,99,235,0.28);border:1px solid rgba(96,165,250,0.45);padding:5px 10px;border-radius:10px;margin-bottom:6px;text-align:center;"></div>
         <div style="display:flex;gap:8px;">
-          <button id="bf-bm" style="flex:1;padding:8px;border:none;border-radius:10px;background:#1E293B;color:#E2E8F0;font-size:12px;font-weight:600;cursor:pointer;">Tandai</button>
-          <button id="bf-pause" style="flex:1;padding:8px;border:none;border-radius:10px;background:#1E293B;color:#E2E8F0;font-size:12px;font-weight:600;cursor:pointer;">Jeda</button>
-          <button id="bf-stop" style="flex:1.2;padding:8px;border:none;border-radius:10px;background:#2563EB;color:#FFFFFF;font-size:12px;font-weight:700;cursor:pointer;">Selesai</button>
+          <button id="bf-bm" style="flex:1.15;padding:8px;border:none;border-radius:10px;background:#1E293B;color:#E2E8F0;font-size:12px;font-weight:600;cursor:pointer;transition:all 150ms ease;">${initialBmText}</button>
+          <button id="bf-pause" style="flex:0.95;padding:8px;border:none;border-radius:10px;background:#1E293B;color:#E2E8F0;font-size:12px;font-weight:600;cursor:pointer;">Jeda</button>
+          <button id="bf-stop" style="flex:1.15;padding:8px;border:none;border-radius:10px;background:#2563EB;color:#FFFFFF;font-size:12px;font-weight:700;cursor:pointer;">Selesai</button>
         </div>
       `;
 
@@ -586,8 +598,47 @@ export function useAudioRecorder(onComplete: (result: RecorderCompletionResult) 
         }
       }
 
+      let toastTimer: number | null = null;
+      let flashTimer: number | null = null;
+
       pipWin.document.getElementById('bf-bm')?.addEventListener('click', () => {
-        addBookmark('Ditandai dari PiP', 'catatan');
+        const created = addBookmark('Ditandai dari PiP', 'catatan');
+        if (!created) return;
+
+        const bmBtn = pipWin.document.getElementById('bf-bm') as HTMLButtonElement | null;
+        const toastEl = pipWin.document.getElementById('bf-toast');
+
+        const count = bookmarksRef.current.length;
+        if (bmBtn) {
+          bmBtn.textContent = count > 0 ? `Tandai (${count})` : 'Tandai';
+          bmBtn.style.background = '#2563EB';
+          bmBtn.style.color = '#FFFFFF';
+          bmBtn.style.transform = 'scale(0.95)';
+          bmBtn.style.boxShadow = '0 0 0 3px rgba(96,165,250,0.35)';
+          if (flashTimer) window.clearTimeout(flashTimer);
+          flashTimer = window.setTimeout(() => {
+            if (!pipWin.closed && bmBtn) {
+              bmBtn.style.background = '#1E293B';
+              bmBtn.style.color = '#E2E8F0';
+              bmBtn.style.transform = 'scale(1)';
+              bmBtn.style.boxShadow = 'none';
+            }
+          }, 420);
+        }
+
+        if (toastEl) {
+          const t = Math.max(0, Math.floor(created.timestamp_sec));
+          const mm = String(Math.floor(t / 60)).padStart(2, '0');
+          const ss = String(t % 60).padStart(2, '0');
+          toastEl.textContent = `Ditandai di ${mm}:${ss}`;
+          toastEl.style.display = 'flex';
+          if (toastTimer) window.clearTimeout(toastTimer);
+          toastTimer = window.setTimeout(() => {
+            if (!pipWin.closed && toastEl) {
+              toastEl.style.display = 'none';
+            }
+          }, 1500);
+        }
       });
       pipWin.document.getElementById('bf-pause')?.addEventListener('click', () => {
         pauseOrResume();
@@ -604,6 +655,7 @@ export function useAudioRecorder(onComplete: (result: RecorderCompletionResult) 
         const timerEl = pipWin.document.getElementById('bf-timer');
         const modeEl = pipWin.document.getElementById('bf-mode');
         const pauseBtn = pipWin.document.getElementById('bf-pause');
+        const bmBtn = pipWin.document.getElementById('bf-bm');
         const alertEl = pipWin.document.getElementById('bf-alert');
 
         const s = elapsedSecRef.current;
@@ -612,6 +664,11 @@ export function useAudioRecorder(onComplete: (result: RecorderCompletionResult) 
         if (timerEl) timerEl.textContent = `${mm}:${ss}`;
         if (modeEl) modeEl.textContent = activeModeRef.current === 'online' ? '· Online' : '· Tatap Muka';
         if (pauseBtn) pauseBtn.textContent = isPausedRef.current ? 'Lanjut' : 'Jeda';
+        if (bmBtn) {
+          const count = bookmarksRef.current.length;
+          const nextLabel = count > 0 ? `Tandai (${count})` : 'Tandai';
+          if (bmBtn.textContent !== nextLabel) bmBtn.textContent = nextLabel;
+        }
         if (alertEl) alertEl.style.display = silenceSecRef.current >= 60 ? 'block' : 'none';
 
         if (waveEl && analyserRef.current && !isPausedRef.current) {
@@ -620,7 +677,7 @@ export function useAudioRecorder(onComplete: (result: RecorderCompletionResult) 
           const step = Math.max(1, Math.floor(bins.length / 16));
           Array.from(waveEl.children).forEach((child, idx) => {
             const val = bins[idx * step] || 0;
-            const h = Math.max(6, Math.min(40, Math.round((val / 255) * 40)));
+            const h = Math.max(6, Math.min(38, Math.round((val / 255) * 38)));
             (child as HTMLElement).style.height = `${h}px`;
           });
         }
@@ -628,6 +685,8 @@ export function useAudioRecorder(onComplete: (result: RecorderCompletionResult) 
 
       pipWin.addEventListener('pagehide', () => {
         window.clearInterval(syncInterval);
+        if (toastTimer) window.clearTimeout(toastTimer);
+        if (flashTimer) window.clearTimeout(flashTimer);
         pipWindowRef.current = null;
         setState((prev) => ({ ...prev, isPipOpen: false }));
       });

@@ -6,7 +6,6 @@ import {
   History,
   Mic,
   PanelLeftClose,
-  PanelLeftOpen,
   Settings,
   Sparkles,
 } from 'lucide-react';
@@ -300,16 +299,15 @@ export default function App() {
       >
         <div className="space-y-6">
           {isSidebarCollapsed ? (
-            <div className="flex flex-col items-center gap-3">
-              <BrandLogo variant="compact" className="w-14 max-w-full" />
+            <div className="flex flex-col items-center">
               <button
                 type="button"
                 onClick={() => setIsSidebarCollapsed(false)}
                 aria-label="Buka sidebar"
                 title="Buka sidebar"
-                className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-300 hover:bg-white/10 hover:text-white transition"
+                className="flex items-center justify-center rounded-lg transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] cursor-pointer"
               >
-                <PanelLeftOpen className="h-4 w-4" />
+                <BrandLogo variant="compact" className="w-14 max-w-full" />
               </button>
             </div>
           ) : (

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Bookmark,
   Check,
   Copy,
   Download,
@@ -9,8 +10,17 @@ import {
   Printer,
   Share2,
   Tag,
+  Trash2,
+  X,
 } from 'lucide-react';
-import type { ActionItem, AiOutputItem, GlossaryTerm, RecordingRecord } from '../types/briefin';
+import type {
+  ActionItem,
+  AiOutputItem,
+  BookmarkCategory,
+  BookmarkItem,
+  GlossaryTerm,
+  RecordingRecord,
+} from '../types/briefin';
 import {
   buildMarkdownExport,
   buildPlainTextExport,
@@ -62,6 +72,9 @@ export const RecordingDetailView: React.FC<RecordingDetailViewProps> = ({
   const [copiedNotice, setCopiedNotice] = useState(false);
   const [pendingExplainSelection, setPendingExplainSelection] = useState<string | null>(null);
   const [mobileTab, setMobileTab] = useState<'transcript' | 'ai'>('transcript');
+  const [editingBookmarkId, setEditingBookmarkId] = useState<string | null>(null);
+  const [bookmarkLabelDraft, setBookmarkLabelDraft] = useState('');
+  const [bookmarkCategoryDraft, setBookmarkCategoryDraft] = useState<BookmarkCategory>('catatan');
 
   useEffect(() => {
     setTitleDraft(recording.title);
@@ -176,14 +189,54 @@ export const RecordingDetailView: React.FC<RecordingDetailViewProps> = ({
   };
 
   const handleAddBookmarkAtCurrent = async () => {
-    const newBm = {
+    const newBm: BookmarkItem = {
       id: crypto.randomUUID(),
       recording_id: recording.id,
       timestamp_sec: currentTime,
       label: `Ditandai di ${formatTimeMMSS(currentTime)}`,
-      category: 'catatan' as const,
+      category: 'catatan',
     };
     await onPatchRecording({ bookmarks: [...(recording.bookmarks || []), newBm] });
+  };
+
+  const handleStartEditBookmark = (bm: BookmarkItem) => {
+    setEditingBookmarkId(bm.id);
+    setBookmarkLabelDraft(bm.label || '');
+    setBookmarkCategoryDraft(bm.category || 'catatan');
+  };
+
+  const handleSaveBookmarkEdit = async (id: string) => {
+    const nextBookmarks = (recording.bookmarks || []).map((bm) =>
+      bm.id === id
+        ? {
+            ...bm,
+            label: bookmarkLabelDraft.trim(),
+            category: bookmarkCategoryDraft,
+          }
+        : bm
+    );
+    setEditingBookmarkId(null);
+    await onPatchRecording({ bookmarks: nextBookmarks });
+  };
+
+  const handleDeleteBookmark = async (id: string) => {
+    if (editingBookmarkId === id) {
+      setEditingBookmarkId(null);
+    }
+    const nextBookmarks = (recording.bookmarks || []).filter((bm) => bm.id !== id);
+    await onPatchRecording({ bookmarks: nextBookmarks });
+  };
+
+  const sortedBookmarks = React.useMemo(
+    () => [...(recording.bookmarks || [])].sort((a, b) => a.timestamp_sec - b.timestamp_sec),
+    [recording.bookmarks]
+  );
+
+  const bookmarkCategoryStyle: Record<BookmarkCategory, { label: string; badgeClass: string }> = {
+    keputusan: { label: 'Keputusan', badgeClass: 'bg-[#2563EB]/12 text-[#2563EB]' },
+    angka: { label: 'Angka', badgeClass: 'bg-emerald-500/12 text-emerald-700' },
+    tugas: { label: 'Tugas', badgeClass: 'bg-violet-500/12 text-violet-700' },
+    catatan: { label: 'Catatan', badgeClass: 'bg-amber-500/15 text-amber-800' },
   };
 
   const handleSaveAiOutput = async (output: AiOutputItem) => {
@@ -383,6 +436,149 @@ export const RecordingDetailView: React.FC<RecordingDetailViewProps> = ({
         onDeleteAudioOnly={onDeleteAudioOnly}
         onAddBookmarkAtCurrent={handleAddBookmarkAtCurrent}
       />
+
+      {/* Daftar Bookmark / Momen Penting */}
+      {sortedBookmarks.length > 0 && (
+        <section className="no-print neu-card-sm p-4 space-y-3" aria-label="Daftar momen penting">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold text-[#0D1B2E]">
+              <Bookmark className="h-4 w-4 text-amber-500 fill-amber-400/30" />
+              <span>Momen Penting ({sortedBookmarks.length})</span>
+            </div>
+            <span className="text-[11px] text-[#64748B]">
+              Klik momen untuk langsung melompat ke menit tersebut
+            </span>
+          </div>
+
+          <div className="flex flex-wrap gap-2.5">
+            {sortedBookmarks.map((bm) => {
+              const catInfo = bookmarkCategoryStyle[bm.category] || bookmarkCategoryStyle.catatan;
+              const isNearCurrent = Math.abs(currentTime - bm.timestamp_sec) < 2;
+              const isEditing = editingBookmarkId === bm.id;
+
+              if (isEditing) {
+                return (
+                  <div
+                    key={bm.id}
+                    className="w-full sm:w-auto sm:min-w-[320px] flex-1 rounded-2xl bg-[#EEF2F7] p-3 ring-1 ring-[#2563EB]/35 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono-tabular rounded-md bg-[#2563EB] px-2 py-0.5 text-xs font-bold text-white">
+                        {formatTimeMMSS(bm.timestamp_sec)}
+                      </span>
+                      <div className="flex flex-wrap gap-1">
+                        {(['keputusan', 'angka', 'tugas', 'catatan'] as BookmarkCategory[]).map((cat) => (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => setBookmarkCategoryDraft(cat)}
+                            className={`rounded-lg px-2 py-0.5 text-[11px] font-semibold capitalize transition ${
+                              bookmarkCategoryDraft === cat
+                                ? 'bg-[#0D1B2E] text-white'
+                                : 'bg-white text-[#475569] hover:text-[#0D1B2E]'
+                            }`}
+                          >
+                            {cat}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        autoFocus
+                        value={bookmarkLabelDraft}
+                        onChange={(e) => setBookmarkLabelDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') handleSaveBookmarkEdit(bm.id);
+                          if (e.key === 'Escape') setEditingBookmarkId(null);
+                        }}
+                        placeholder="Catatan opsional momen ini..."
+                        className="flex-1 rounded-xl bg-white px-3 py-1.5 text-xs text-[#0D1B2E] ring-1 ring-[#0D1B2E]/10 focus:outline-none focus:ring-2 focus:ring-[#2563EB]/40"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleSaveBookmarkEdit(bm.id)}
+                        title="Simpan catatan"
+                        className="inline-flex h-8 items-center gap-1 rounded-xl bg-[#2563EB] px-2.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        Simpan
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingBookmarkId(null)}
+                        title="Batal"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-white text-[#475569] hover:text-[#0D1B2E]"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              }
+
+              return (
+                <div
+                  key={bm.id}
+                  className={`group inline-flex max-w-full items-center gap-2 rounded-2xl px-3 py-2 text-xs transition ${
+                    isNearCurrent
+                      ? 'bg-[#2563EB]/10 ring-1 ring-[#2563EB]/40'
+                      : 'bg-[#EEF2F7]/85 hover:bg-white shadow-2xs'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleSeekAndPlay(bm.timestamp_sec)}
+                    title={`Lompat ke ${formatTimeMMSS(bm.timestamp_sec)}`}
+                    className="flex min-w-0 items-center gap-2 text-left"
+                  >
+                    <span
+                      className={`font-mono-tabular shrink-0 rounded-md px-2 py-0.5 text-[11px] font-bold transition ${
+                        isNearCurrent
+                          ? 'bg-[#2563EB] text-white'
+                          : 'bg-[#0D1B2E]/8 text-[#0D1B2E] group-hover:bg-[#2563EB] group-hover:text-white'
+                      }`}
+                    >
+                      {formatTimeMMSS(bm.timestamp_sec)}
+                    </span>
+                    <span className={`shrink-0 rounded-md px-2 py-0.5 text-[11px] font-semibold ${catInfo.badgeClass}`}>
+                      {catInfo.label}
+                    </span>
+                    {bm.label && (
+                      <span className="truncate max-w-[210px] font-medium text-[#1E293B]">
+                        {bm.label}
+                      </span>
+                    )}
+                  </button>
+
+                  <div className="ml-0.5 flex shrink-0 items-center gap-0.5 border-l border-[#0D1B2E]/10 pl-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleStartEditBookmark(bm)}
+                      aria-label="Edit catatan momen"
+                      title="Edit catatan"
+                      className="rounded-lg p-1 text-[#64748B] hover:bg-[#0D1B2E]/8 hover:text-[#2563EB] transition"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteBookmark(bm.id)}
+                      aria-label="Hapus tanda momen"
+                      title="Hapus tanda"
+                      className="rounded-lg p-1 text-[#64748B] hover:bg-red-500/10 hover:text-red-600 transition"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Mobile Tab Switcher: Transkrip vs Asisten AI */}
       <div className="no-print flex gap-2 lg:hidden">
