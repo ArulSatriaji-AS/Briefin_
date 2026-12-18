@@ -1,0 +1,125 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --bg-canvas: #EEF2F7;
+    --bg-surface: #F4F7FB;
+    --navy-deep: #0D1B2E;
+    --navy-muted: #475569;
+    --royal-blue: #2563EB;
+    --neu-shadow-out: 8px 8px 18px rgba(13, 27, 46, 0.08), -8px -8px 18px rgba(255, 255, 255, 0.92);
+    --neu-shadow-out-sm: 4px 4px 10px rgba(13, 27, 46, 0.07), -4px -4px 10px rgba(255, 255, 255, 0.9);
+    --neu-shadow-in: inset 4px 4px 9px rgba(13, 27, 46, 0.08), inset -4px -4px 9px rgba(255, 255, 255, 0.9);
+  }
+
+  html,
+  body {
+    font-family: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif;
+    background-color: #EEF2F7;
+    color: #0D1B2E;
+    scroll-behavior: smooth;
+  }
+
+  .font-mono-tabular {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Soft Neumorphism Utility Classes */
+.neu-card {
+  background-color: #F4F7FB;
+  box-shadow: 8px 8px 18px rgba(13, 27, 46, 0.08), -8px -8px 18px rgba(255, 255, 255, 0.92);
+  border-radius: 20px;
+}
+
+.neu-card-sm {
+  background-color: #F4F7FB;
+  box-shadow: 5px 5px 12px rgba(13, 27, 46, 0.07), -5px -5px 12px rgba(255, 255, 255, 0.9);
+  border-radius: 16px;
+}
+
+.neu-inset {
+  background-color: #EEF2F7;
+  box-shadow: inset 4px 4px 9px rgba(13, 27, 46, 0.08), inset -4px -4px 9px rgba(255, 255, 255, 0.9);
+}
+
+.neu-btn-soft {
+  background-color: #F4F7FB;
+  box-shadow: 4px 4px 10px rgba(13, 27, 46, 0.08), -4px -4px 10px rgba(255, 255, 255, 0.92);
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1), background-color 150ms ease;
+}
+
+.neu-btn-soft:hover {
+  background-color: #FFFFFF;
+}
+
+.neu-btn-soft:active {
+  box-shadow: inset 3px 3px 7px rgba(13, 27, 46, 0.09), inset -3px -3px 7px rgba(255, 255, 255, 0.9);
+  transform: scale(0.98);
+}
+
+.neu-btn-primary {
+  background-color: #2563EB;
+  color: #FFFFFF;
+  box-shadow: 5px 5px 14px rgba(37, 99, 235, 0.28), -3px -3px 10px rgba(255, 255, 255, 0.7);
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), background-color 150ms ease;
+}
+
+.neu-btn-primary:hover {
+  background-color: #1D4ED8;
+}
+
+.neu-btn-primary:active {
+  transform: scale(0.98);
+}
+
+/* Custom Range Slider for Audio Seek Bar */
+input[type='range'].briefin-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type='range'].briefin-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  height: 16px;
+  width: 16px;
+  border-radius: 9999px;
+  background: #2563EB;
+  border: 2px solid #FFFFFF;
+  box-shadow: 0 2px 6px rgba(13, 27, 46, 0.35);
+  margin-top: -5px;
+}
+
+input[type='range'].briefin-slider::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 9999px;
+}
+
+@media print {
+  body {
+    background: #FFFFFF !important;
+    color: #0D1B2E !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

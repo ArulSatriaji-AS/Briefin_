@@ -1,0 +1,6 @@
+{
+  "name": "Briefin",
+  "description": "Briefin — Perekam Rapat Cerdas, Transkripsi Otomatis, Riwayat Suara, dan Asisten AI Penjelas Isi Rapat (PWA).",
+  "requestFramePermissions": ["microphone", "display-capture"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

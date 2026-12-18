@@ -1,0 +1,19 @@
+{
+  "functions": {
+    "api/ai/transcribe.ts": {
+      "maxDuration": 60
+    },
+    "api/ai/analyze.ts": {
+      "maxDuration": 60
+    },
+    "api/audio/upload.ts": {
+      "maxDuration": 30
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/((?!api/).*)",
+      "destination": "/index.html"
+    }
+  ]
+}
