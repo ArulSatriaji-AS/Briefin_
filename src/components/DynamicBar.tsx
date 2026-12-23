@@ -9,6 +9,7 @@ import {
   Mic,
   Pause,
   PictureInPicture2,
+  Pin,
   Play,
   RotateCcw,
   Square,
@@ -25,6 +26,7 @@ interface DynamicBarProps {
   activeTask: FocusTask | null;
   recorderState: RecorderState;
   isFocusPipSupported: boolean;
+  isFocusPipOpen?: boolean;
   onToggleTimer: () => void;
   onResetTimer: () => void;
   onFinishSession: () => void;
@@ -45,6 +47,7 @@ export const DynamicBar: React.FC<DynamicBarProps> = ({
   activeTask,
   recorderState,
   isFocusPipSupported,
+  isFocusPipOpen,
   onToggleTimer,
   onResetTimer,
   onFinishSession,
@@ -327,7 +330,7 @@ export const DynamicBar: React.FC<DynamicBarProps> = ({
                 </form>
 
                 {/* Utility row */}
-                <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10 text-[11px]">
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10 text-[11px]">
                   <button
                     type="button"
                     onClick={() => {
@@ -344,10 +347,15 @@ export const DynamicBar: React.FC<DynamicBarProps> = ({
                     <button
                       type="button"
                       onClick={handleFocusPipClick}
-                      className="hidden lg:inline-flex items-center gap-1 text-[#93C5FD] hover:text-white font-semibold transition"
+                      title="Apungkan timer Fokus Harian di atas aplikasi lain"
+                      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-semibold transition whitespace-nowrap ${
+                        isFocusPipOpen
+                          ? 'bg-[#2563EB] text-white'
+                          : 'bg-[#2563EB]/20 text-[#93C5FD] hover:bg-[#2563EB] hover:text-white'
+                      }`}
                     >
-                      <PictureInPicture2 className="h-3.5 w-3.5" />
-                      Apungkan
+                      <Pin className="h-3.5 w-3.5" />
+                      {isFocusPipOpen ? 'PiP Aktif' : 'Apungkan'}
                     </button>
                   )}
                 </div>

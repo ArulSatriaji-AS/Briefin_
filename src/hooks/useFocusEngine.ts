@@ -681,7 +681,7 @@ export function useFocusEngine() {
     [flushNoteSave]
   );
 
-  // --- Document Picture-in-Picture (Desktop) ---
+  // --- Document Picture-in-Picture (Desktop: Strip Horizontal Ramping) ---
   const openFocusPip = useCallback(async () => {
     const dPip = (window as unknown as {
       documentPictureInPicture?: {
@@ -699,45 +699,176 @@ export function useFocusEngine() {
         return true;
       }
 
-      const pipWin = await dPip.requestWindow({ width: 320, height: 196 });
+      const pipWin = await dPip.requestWindow({ width: 480, height: 68 });
       pipWindowRef.current = pipWin;
       setIsPipOpen(true);
 
       const doc = pipWin.document;
-      doc.title = 'Briefin — Fokus Harian';
-      doc.body.style.cssText =
-        'margin:0;padding:14px;background:#0D1B2E;color:#F8FAFC;font-family:"Plus Jakarta Sans",system-ui,sans-serif;display:flex;flex-direction:column;justify-content:space-between;height:100vh;box-sizing:border-box;';
+      const svgNs = 'http://www.w3.org/2000/svg';
+      doc.title = 'Briefin — Timer Fokus';
 
-      const topRow = doc.createElement('div');
-      topRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;';
+      const styleEl = doc.createElement('style');
+      styleEl.textContent = `
+        * { box-sizing: border-box; }
+        html, body {
+          margin: 0;
+          padding: 0;
+          width: 100%;
+          height: 100%;
+          overflow: hidden;
+          background: #0D1B2E;
+          color: #F8FAFC;
+          font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+        }
+        @keyframes bfWave {
+          0%, 100% { transform: scaleY(0.45); opacity: 0.72; }
+          50% { transform: scaleY(1); opacity: 1; }
+        }
+        .bf-bar {
+          width: 3px;
+          height: 16px;
+          border-radius: 999px;
+          background: #60A5FA;
+          transform-origin: center;
+          transition: opacity 150ms ease, transform 150ms ease;
+        }
+        .bf-wave.running .bf-bar {
+          animation: bfWave 900ms ease-in-out infinite;
+        }
+        .bf-wave.running .bf-bar:nth-child(2) {
+          animation-delay: 160ms;
+          background: #2563EB;
+        }
+        .bf-wave.running .bf-bar:nth-child(3) {
+          animation-delay: 320ms;
+        }
+        .bf-wave:not(.running) .bf-bar {
+          transform: scaleY(0.4);
+          opacity: 0.45;
+        }
+        .bf-btn {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 5px;
+          height: 32px;
+          padding: 0 10px;
+          border: 1px solid rgba(255,255,255,0.1);
+          border-radius: 999px;
+          background: #1B2C44;
+          color: #E2E8F0;
+          font-size: 11px;
+          font-weight: 600;
+          cursor: pointer;
+          white-space: nowrap;
+          transition: background 150ms ease, transform 120ms ease;
+        }
+        .bf-btn:hover { background: #263B59; }
+        .bf-btn:active { transform: scale(0.95); }
+        .bf-btn-primary {
+          background: #2563EB;
+          border-color: rgba(96,165,250,0.4);
+          color: #FFFFFF;
+        }
+        .bf-btn-primary:hover { background: #1D4ED8; }
+        .bf-btn-icon {
+          width: 32px;
+          padding: 0;
+        }
+        .bf-btn-done {
+          color: #93C5FD;
+        }
+        .bf-btn-done.is-done {
+          background: rgba(16,185,129,0.22);
+          border-color: rgba(52,211,153,0.4);
+          color: #A7F3D0;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .bf-wave.running .bf-bar { animation: none; transform: scaleY(0.8); }
+        }
+      `;
+      doc.head.appendChild(styleEl);
 
-      const badge = doc.createElement('span');
-      badge.style.cssText = 'font-size:11px;font-weight:700;color:#93C5FD;';
+      const strip = doc.createElement('div');
+      strip.style.cssText =
+        'display:flex;align-items:center;gap:10px;width:100%;height:100vh;padding:8px 12px;border:1px solid rgba(255,255,255,0.08);background:linear-gradient(180deg,#12243B 0%,#0D1B2E 100%);';
+
+      // 1. Indikator gelombang
+      const waveEl = doc.createElement('div');
+      waveEl.className = 'bf-wave';
+      waveEl.style.cssText =
+        'display:flex;align-items:center;justify-content:center;gap:3px;width:20px;height:20px;flex-shrink:0;';
+      for (let i = 0; i < 3; i++) {
+        const bar = doc.createElement('span');
+        bar.className = 'bf-bar';
+        waveEl.appendChild(bar);
+      }
+
+      // 2. Timer besar monospace
       const timerEl = doc.createElement('span');
-      timerEl.style.cssText = 'font-family:monospace;font-size:26px;font-weight:700;letter-spacing:0.5px;font-variant-numeric:tabular-nums;';
-      topRow.append(badge, timerEl);
+      timerEl.style.cssText =
+        'font-family:"JetBrains Mono",ui-monospace,SFMono-Regular,monospace;font-size:21px;font-weight:700;letter-spacing:0.02em;font-variant-numeric:tabular-nums;color:#FFFFFF;flex-shrink:0;';
 
-      const taskTitleEl = doc.createElement('div');
+      const divider = doc.createElement('span');
+      divider.style.cssText = 'width:1px;height:18px;background:rgba(255,255,255,0.14);flex-shrink:0;';
+
+      // 3. Judul tugas singkat
+      const taskTitleEl = doc.createElement('span');
       taskTitleEl.style.cssText =
-        'font-size:13px;font-weight:600;color:#F1F5F9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:6px 0 10px;';
+        'flex:1;min-width:0;font-size:12px;font-weight:600;color:#CBD5E1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
 
-      const btnRow = doc.createElement('div');
-      btnRow.style.cssText = 'display:flex;gap:8px;';
-
-      const makeBtn = (label: string, bg: string, color = '#FFFFFF', flex = '1') => {
-        const btn = doc.createElement('button');
-        btn.type = 'button';
-        btn.textContent = label;
-        btn.style.cssText = `flex:${flex};padding:8px 10px;border:none;border-radius:10px;background:${bg};color:${color};font-size:12px;font-weight:600;cursor:pointer;`;
-        return btn;
+      // Helper membuat ikon SVG aman
+      const makeSvgIcon = (paths: string[], fill = 'none') => {
+        const svg = doc.createElementNS(svgNs, 'svg');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('width', '14');
+        svg.setAttribute('height', '14');
+        svg.setAttribute('fill', fill);
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('stroke-width', '2.2');
+        svg.setAttribute('stroke-linecap', 'round');
+        svg.setAttribute('stroke-linejoin', 'round');
+        svg.style.flexShrink = '0';
+        paths.forEach((d) => {
+          const path = doc.createElementNS(svgNs, 'path');
+          path.setAttribute('d', d);
+          svg.appendChild(path);
+        });
+        return svg;
       };
 
-      const toggleBtn = makeBtn('Mulai', '#2563EB', '#FFFFFF', '1.1');
-      const resetBtn = makeBtn('Reset', '#1E293B', '#E2E8F0', '0.8');
-      const doneBtn = makeBtn('Selesai', '#1E293B', '#93C5FD', '1');
+      const playIconPaths = ['M7 4v16l13-8z'];
+      const pauseIconPaths = ['M9 5v14', 'M15 5v14'];
+      const checkIconPaths = ['M20 6L9 17l-5-5'];
+      const backIconPaths = ['M15 3h6v6', 'M10 14L21 3', 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6'];
+
+      // 4. Tombol kontrol satu baris
+      const controls = doc.createElement('div');
+      controls.style.cssText = 'display:flex;align-items:center;gap:6px;flex-shrink:0;';
+
+      const toggleBtn = doc.createElement('button');
+      toggleBtn.type = 'button';
+      toggleBtn.className = 'bf-btn bf-btn-primary bf-btn-icon';
+      toggleBtn.title = 'Mulai / Jeda timer';
+      toggleBtn.setAttribute('aria-label', 'Mulai atau jeda timer');
+      let lastIsRunning: boolean | null = null;
+
+      const doneBtn = doc.createElement('button');
+      doneBtn.type = 'button';
+      doneBtn.className = 'bf-btn bf-btn-done';
+      doneBtn.title = 'Selesaikan sesi atau ceklis tugas';
+      const doneLabel = doc.createElement('span');
+      doneLabel.textContent = 'Selesai';
+      doneBtn.append(makeSvgIcon(checkIconPaths), doneLabel);
+
+      const backBtn = doc.createElement('button');
+      backBtn.type = 'button';
+      backBtn.className = 'bf-btn bf-btn-icon';
+      backBtn.title = 'Kembali ke tab Briefin';
+      backBtn.setAttribute('aria-label', 'Kembali ke tab Briefin');
+      backBtn.appendChild(makeSvgIcon(backIconPaths));
 
       toggleBtn.addEventListener('click', () => toggleTimer());
-      resetBtn.addEventListener('click', () => resetTimer());
       doneBtn.addEventListener('click', () => {
         const curTaskId = timerRef.current.activeTaskId;
         if (curTaskId) {
@@ -746,35 +877,59 @@ export function useFocusEngine() {
           finishActiveSession();
         }
       });
+      backBtn.addEventListener('click', () => {
+        try {
+          window.focus();
+        } catch {
+          // ignore
+        }
+      });
 
-      btnRow.append(toggleBtn, resetBtn, doneBtn);
-      doc.body.append(topRow, taskTitleEl, btnRow);
+      controls.append(toggleBtn, doneBtn, backBtn);
+      strip.append(waveEl, timerEl, divider, taskTitleEl, controls);
+      doc.body.appendChild(strip);
 
       const syncPip = () => {
         if (pipWin.closed) return;
         const cur = timerRef.current;
         const sec = computeLiveSeconds(cur);
         timerEl.textContent = formatTimerHMS(sec);
-        const modeText =
-          cur.mode === 'stopwatch'
-            ? 'Stopwatch'
-            : cur.mode === 'pomodoro'
-            ? cur.phase === 'break'
-              ? 'Istirahat'
-              : 'Pomodoro Fokus'
-            : 'Timer Kustom';
-        badge.textContent = modeText;
+        waveEl.classList.toggle('running', cur.isRunning);
 
         const currentTaskObj = cur.activeTaskId
           ? tasksRef.current.find((t) => t.id === cur.activeTaskId)
           : null;
-        taskTitleEl.textContent = currentTaskObj ? currentTaskObj.title : 'Tanpa tugas spesifik';
-        toggleBtn.textContent = cur.isRunning ? 'Jeda' : 'Mulai';
-        doneBtn.textContent = currentTaskObj ? (currentTaskObj.is_done ? 'Aktifkan' : 'Ceklis') : 'Selesai';
+        const fallbackTitle =
+          cur.mode === 'pomodoro' && cur.phase === 'break'
+            ? 'Waktu istirahat'
+            : cur.mode === 'stopwatch'
+            ? 'Stopwatch fokus'
+            : 'Sesi fokus';
+        const displayTitle = currentTaskObj ? currentTaskObj.title : fallbackTitle;
+        if (taskTitleEl.textContent !== displayTitle) {
+          taskTitleEl.textContent = displayTitle;
+          taskTitleEl.title = displayTitle;
+        }
+
+        if (lastIsRunning !== cur.isRunning) {
+          lastIsRunning = cur.isRunning;
+          toggleBtn.replaceChildren(
+            cur.isRunning ? makeSvgIcon(pauseIconPaths) : makeSvgIcon(playIconPaths, 'currentColor')
+          );
+          toggleBtn.title = cur.isRunning ? 'Jeda timer' : 'Mulai timer';
+          toggleBtn.setAttribute('aria-label', cur.isRunning ? 'Jeda timer' : 'Mulai timer');
+        }
+
+        const isTaskDone = Boolean(currentTaskObj?.is_done);
+        doneBtn.classList.toggle('is-done', isTaskDone);
+        const nextDoneText = currentTaskObj ? (isTaskDone ? 'Aktif' : 'Selesai') : 'Selesai';
+        if (doneLabel.textContent !== nextDoneText) {
+          doneLabel.textContent = nextDoneText;
+        }
       };
 
       syncPip();
-      const syncInterval = window.setInterval(syncPip, 250);
+      const syncInterval = window.setInterval(syncPip, 200);
 
       pipWin.addEventListener('pagehide', () => {
         window.clearInterval(syncInterval);
@@ -786,7 +941,7 @@ export function useFocusEngine() {
     } catch {
       return false;
     }
-  }, [computeLiveSeconds, finishActiveSession, resetTimer, toggleTaskDone, toggleTimer]);
+  }, [computeLiveSeconds, finishActiveSession, toggleTaskDone, toggleTimer]);
 
   return {
     tasks,

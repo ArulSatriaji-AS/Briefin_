@@ -678,6 +678,7 @@ export default function App() {
         activeTask={focus.activeTask}
         recorderState={recorder.state}
         isFocusPipSupported={focus.isPipSupported}
+        isFocusPipOpen={focus.isPipOpen}
         onToggleTimer={focus.toggleTimer}
         onResetTimer={focus.resetTimer}
         onFinishSession={focus.finishActiveSession}
