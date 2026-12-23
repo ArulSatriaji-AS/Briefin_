@@ -1,7 +1,16 @@
-import type { AppSettings, GlossaryTerm, RecordingMode, RecordingRecord } from '../types/briefin';
+import type {
+  AppSettings,
+  FocusDailyNote,
+  FocusTask,
+  FocusTimerState,
+  GlossaryTerm,
+  NoteItem,
+  RecordingMode,
+  RecordingRecord,
+} from '../types/briefin';
 
 const DB_NAME = 'briefin_offline_db';
-const DB_VERSION = 1;
+const DB_VERSION = 3;
 
 export interface LiveChunkSession {
   recordingId: string;
@@ -50,6 +59,20 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains('settings')) {
         db.createObjectStore('settings', { keyPath: 'key' });
+      }
+      // Stores baru untuk modul Fokus Harian (Fase 1) — tidak menghapus data rekaman lama
+      if (!db.objectStoreNames.contains('focus_tasks')) {
+        db.createObjectStore('focus_tasks', { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains('focus_notes')) {
+        db.createObjectStore('focus_notes', { keyPath: 'date_key' });
+      }
+      if (!db.objectStoreNames.contains('focus_timer')) {
+        db.createObjectStore('focus_timer', { keyPath: 'key' });
+      }
+      // Store baru untuk modul Catatan mandiri — tidak mengubah store lama
+      if (!db.objectStoreNames.contains('notes')) {
+        db.createObjectStore('notes', { keyPath: 'id' });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -253,3 +276,54 @@ export async function importLocalBackupJson(rawJson: string): Promise<number> {
   }
   return importedCount;
 }
+
+// --- Fokus Harian (Fase 1) Offline-First Storage ---
+export async function listLocalFocusTasks(): Promise<FocusTask[]> {
+  const items = await idbGetAll<FocusTask>('focus_tasks');
+  return items.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+}
+
+export async function saveLocalFocusTask(task: FocusTask): Promise<void> {
+  await idbPut('focus_tasks', task);
+}
+
+export async function deleteLocalFocusTask(id: string): Promise<void> {
+  await idbDelete('focus_tasks', id);
+}
+
+export async function getLocalFocusNote(dateKey: string): Promise<FocusDailyNote | undefined> {
+  return idbGet<FocusDailyNote>('focus_notes', dateKey);
+}
+
+export async function saveLocalFocusNote(note: FocusDailyNote): Promise<void> {
+  await idbPut('focus_notes', note);
+}
+
+export async function getLocalFocusTimer(): Promise<FocusTimerState | undefined> {
+  const row = await idbGet<{ key: string; value: FocusTimerState }>('focus_timer', 'active_timer');
+  return row?.value;
+}
+
+export async function saveLocalFocusTimer(timer: FocusTimerState): Promise<void> {
+  await idbPut('focus_timer', { key: 'active_timer', value: timer });
+}
+
+// --- Catatan Mandiri Offline-First Storage ---
+export async function listLocalNotes(): Promise<NoteItem[]> {
+  const items = await idbGetAll<NoteItem>('notes');
+  return items.sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
+}
+
+export async function getLocalNote(id: string): Promise<NoteItem | undefined> {
+  return idbGet<NoteItem>('notes', id);
+}
+
+export async function saveLocalNote(note: NoteItem): Promise<void> {
+  await idbPut('notes', note);
+}
+
+export async function deleteLocalNote(id: string): Promise<void> {
+  await idbDelete('notes', id);
+}
+
+

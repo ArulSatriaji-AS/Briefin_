@@ -59,6 +59,30 @@ const SCHEMA_STATEMENTS = [
     term TEXT NOT NULL,
     note TEXT DEFAULT ''
   )`,
+  `CREATE TABLE IF NOT EXISTS focus_tasks (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    priority TEXT NOT NULL DEFAULT 'sedang' CHECK(priority IN ('tinggi', 'sedang', 'rendah')),
+    estimate_min INTEGER NOT NULL DEFAULT 25,
+    is_done INTEGER NOT NULL DEFAULT 0,
+    date_key TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_focus_tasks_date ON focus_tasks(date_key, created_at)`,
+  `CREATE TABLE IF NOT EXISTS focus_notes (
+    date_key TEXT PRIMARY KEY,
+    content TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS notes (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_notes_updated ON notes(updated_at)`,
 ];
 
 export function isTursoConfigured(): boolean {

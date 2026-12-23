@@ -5,18 +5,24 @@ import {
   Clock,
   History,
   Mic,
+  NotebookPen,
   PanelLeftClose,
   Settings,
   Sparkles,
+  Target,
 } from 'lucide-react';
 import { BrandLogo } from './components/BrandLogo';
-import { FloatingRecorderCapsule } from './components/FloatingRecorderCapsule';
+import { DynamicBar } from './components/DynamicBar';
+import { FocusView } from './components/FocusView';
 import { HistoryView } from './components/HistoryView';
+import { NotesView } from './components/NotesView';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { RecordingDetailView } from './components/RecordingDetailView';
 import { RecordingStudio } from './components/RecordingStudio';
 import { SettingsView } from './components/SettingsView';
 import { useAudioRecorder, type RecorderCompletionResult } from './hooks/useAudioRecorder';
+import { useFocusEngine } from './hooks/useFocusEngine';
+import { useNotes } from './hooks/useNotes';
 import type { AppSettings, GlossaryTerm, HealthStatus, RecordingRecord } from './types/briefin';
 import { formatDateId, formatTimeMMSS, getModeLabel } from './utils/exportHelpers';
 import {
@@ -44,7 +50,7 @@ import {
 } from './utils/storageClient';
 import { fixWebmDuration, resolveAccurateAudioDuration } from './utils/webmFixer';
 
-type PageTab = 'studio' | 'history' | 'settings' | 'detail';
+type PageTab = 'studio' | 'focus' | 'notes' | 'history' | 'settings' | 'detail';
 
 export default function App() {
   const [activePage, setActivePage] = useState<PageTab>('studio');
@@ -218,6 +224,8 @@ export default function App() {
   );
 
   const recorder = useAudioRecorder(handleRecorderComplete);
+  const focus = useFocusEngine();
+  const notes = useNotes();
 
   const handleUploadFile = async (file: File, customTitle?: string) => {
     const recordingId = crypto.randomUUID();
@@ -300,9 +308,14 @@ export default function App() {
 
   const navItems = [
     { id: 'studio' as const, label: 'Beranda & Rekam', shortLabel: 'Rekam', icon: Mic },
+    { id: 'focus' as const, label: 'Fokus Harian', shortLabel: 'Fokus', icon: Target },
+    { id: 'notes' as const, label: 'Catatan', shortLabel: 'Catatan', icon: NotebookPen },
     { id: 'history' as const, label: 'Riwayat Rapat', shortLabel: 'Riwayat', icon: History },
-    { id: 'settings' as const, label: 'Pengaturan', shortLabel: 'Pengaturan', icon: Settings },
+    { id: 'settings' as const, label: 'Pengaturan', shortLabel: 'Setelan', icon: Settings },
   ];
+
+  const hasDynamicBar =
+    focus.timer.isRunning || Boolean(focus.activeTask) || recorder.state.isRecording;
 
   return (
     <div className="min-h-screen bg-[#EEF2F7] text-[#0D1B2E] flex flex-col lg:flex-row">
@@ -388,14 +401,25 @@ export default function App() {
         )}
       </aside>
 
-      {/* Mobile Top Header (Compact <= 54px) */}
-      <header className="no-print lg:hidden sticky top-0 z-30 flex h-14 items-center justify-between bg-[#0D1B2E] px-4 text-white shadow-md">
+      {/* Mobile Top Header (Respects notch safe-area-inset-top) */}
+      <header
+        className="no-print lg:hidden sticky top-0 z-30 flex items-center justify-between bg-[#0D1B2E] px-4 text-white shadow-md"
+        style={{
+          paddingTop: 'env(safe-area-inset-top)',
+          height: 'calc(3.5rem + env(safe-area-inset-top))',
+        }}
+      >
         <BrandLogo variant="compact" />
         <PWAInstallButton variant="compact" />
       </header>
 
       {/* Main Content Area (60% Soft Canvas #EEF2F7) */}
-      <main className="flex-1 min-w-0 px-4 py-6 pb-24 lg:px-10 lg:py-8 lg:pb-12">
+      <main
+        className={`flex-1 min-w-0 px-4 py-6 lg:px-10 lg:pb-12 ${
+          hasDynamicBar ? 'pt-14 lg:pt-20' : 'lg:py-8'
+        }`}
+        style={{ paddingBottom: 'calc(6.25rem + env(safe-area-inset-bottom))' }}
+      >
         <div className="mx-auto max-w-6xl space-y-6">
           {/* Pemulihan Rekaman Terputus */}
           {pendingRecovery.length > 0 && (
@@ -521,6 +545,47 @@ export default function App() {
             </div>
           )}
 
+          {activePage === 'focus' && (
+            <FocusView
+              tasks={focus.tasks}
+              isLoadingTasks={focus.isLoadingTasks}
+              activeTask={focus.activeTask}
+              timer={focus.timer}
+              displaySeconds={focus.displaySeconds}
+              completionBanner={focus.completionBanner}
+              onDismissCompletionBanner={focus.dismissCompletionBanner}
+              notifPermission={focus.notifPermission}
+              onRequestNotification={focus.requestNotificationPermission}
+              isPipSupported={focus.isPipSupported}
+              isPipOpen={focus.isPipOpen}
+              onOpenFocusPip={focus.openFocusPip}
+              onAddTask={focus.addTask}
+              onUpdateTask={focus.updateTask}
+              onToggleTaskDone={focus.toggleTaskDone}
+              onDeleteTask={focus.deleteTask}
+              onFocusTask={focus.focusTask}
+              onToggleTimer={focus.toggleTimer}
+              onResetTimer={focus.resetTimer}
+              onFinishSession={focus.finishActiveSession}
+              onSwitchMode={focus.switchMode}
+              onSwitchPhase={focus.switchPhase}
+              onSetCustomMinutes={focus.setCustomMinutes}
+            />
+          )}
+
+          {activePage === 'notes' && (
+            <NotesView
+              notes={notes.notes}
+              isLoading={notes.isLoading}
+              selectedNoteId={notes.selectedNoteId}
+              saveStatus={notes.saveStatus}
+              onSelectNote={notes.selectNote}
+              onCreateNote={notes.createNote}
+              onUpdateNote={notes.updateNote}
+              onDeleteNote={notes.deleteNote}
+            />
+          )}
+
           {activePage === 'history' && (
             <HistoryView
               recordings={recordings}
@@ -578,10 +643,11 @@ export default function App() {
         </div>
       </main>
 
-      {/* Mobile Bottom Navigation Bar (Floating Translucent Pill, Touch Target >= 44px) */}
+      {/* Mobile & Tablet Bottom Navigation Bar (5-tab Floating Translucent Pill, respects safe-area-inset-bottom) */}
       <nav
         aria-label="Navigasi Bawah"
-        className="no-print lg:hidden fixed bottom-3 left-4 right-4 z-40 mx-auto max-w-md grid grid-cols-3 gap-1 rounded-full bg-[#F4F7FB]/75 backdrop-blur-xl p-1.5 border border-white/70 shadow-[0_10px_28px_rgba(13,27,46,0.14)]"
+        style={{ bottom: 'max(0.75rem, calc(env(safe-area-inset-bottom) + 0.5rem))' }}
+        className="no-print lg:hidden fixed left-2.5 right-2.5 z-40 mx-auto max-w-lg md:max-w-xl grid grid-cols-5 gap-1 rounded-full bg-[#F4F7FB]/84 backdrop-blur-xl p-1.5 border border-white/70 shadow-[0_10px_28px_rgba(13,27,46,0.14)]"
       >
         {navItems.map((item) => {
           const Icon = item.icon;
@@ -592,31 +658,41 @@ export default function App() {
               key={item.id}
               type="button"
               onClick={() => setActivePage(item.id)}
-              className={`flex items-center justify-center gap-1.5 min-h-[44px] rounded-full px-3 text-xs font-semibold transition whitespace-nowrap ${
+              className={`flex flex-col md:flex-row items-center justify-center gap-0.5 md:gap-1.5 min-h-[48px] rounded-full px-1 md:px-3 text-[10px] md:text-xs font-semibold transition whitespace-nowrap ${
                 isActive
                   ? 'bg-[#2563EB] text-white shadow-md shadow-[#2563EB]/25'
                   : 'text-[#0D1B2E]/75 hover:text-[#0D1B2E]'
               }`}
             >
               <Icon className="h-4 w-4 shrink-0" />
-              <span>{item.shortLabel}</span>
+              <span className="truncate max-w-full">{item.shortLabel}</span>
             </button>
           );
         })}
       </nav>
 
-      {/* Floating Draggable Recorder Capsule saat berpindah halaman atau butuh kontrol cepat */}
-      {recorder.state.isRecording && activePage !== 'studio' && (
-        <FloatingRecorderCapsule
-          state={recorder.state}
-          onPauseResume={recorder.pauseOrResume}
-          onStop={recorder.stopRecording}
-          onBookmark={(label) => recorder.addBookmark(label)}
-          onSelectSpeaker={recorder.selectOrAddSpeaker}
-          onOpenPip={recorder.openDocumentPip}
-          onOpenStudio={() => setActivePage('studio')}
-        />
-      )}
+      {/* Global Dynamic Bar (Gaya Dynamic Island) untuk Timer Fokus & Rekaman Aktif */}
+      <DynamicBar
+        timer={focus.timer}
+        displaySeconds={focus.displaySeconds}
+        activeTask={focus.activeTask}
+        recorderState={recorder.state}
+        isFocusPipSupported={focus.isPipSupported}
+        onToggleTimer={focus.toggleTimer}
+        onResetTimer={focus.resetTimer}
+        onFinishSession={focus.finishActiveSession}
+        onToggleTaskDone={focus.toggleTaskDone}
+        onAppendQuickNote={notes.appendQuickNote}
+        onOpenFocusPip={focus.openFocusPip}
+        onOpenFocusPage={() => setActivePage('focus')}
+        onRecorderPauseResume={recorder.pauseOrResume}
+        onRecorderStop={recorder.stopRecording}
+        onRecorderBookmark={() => {
+          recorder.addBookmark('Momen penting');
+        }}
+        onRecorderOpenPip={recorder.openDocumentPip}
+        onOpenStudioPage={() => setActivePage('studio')}
+      />
     </div>
   );
 }

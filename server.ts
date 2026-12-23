@@ -20,6 +20,20 @@ import {
   handleUploadAudio,
   handleUpsertRecording,
 } from './lib/apiHandlers.js';
+import {
+  formatFocusError,
+  handleDeleteFocusTask,
+  handleGetFocusNote,
+  handleListFocusTasks,
+  handleUpsertFocusNote,
+  handleUpsertFocusTask,
+} from './lib/focusHandlers.js';
+import {
+  formatNotesError,
+  handleDeleteNote,
+  handleListNotes,
+  handleUpsertNote,
+} from './lib/notesHandlers.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -179,6 +193,91 @@ async function startServer() {
       res.json(data);
     } catch (err) {
       const { status, body } = formatApiError(err);
+      res.status(status).json(body);
+    }
+  });
+
+  // --- Fokus Harian (Fase 1) routes ---
+  app.get('/api/focus/tasks', async (_req, res) => {
+    try {
+      const data = await handleListFocusTasks();
+      res.json(data);
+    } catch (err) {
+      const { status, body } = formatFocusError(err);
+      res.status(status).json(body);
+    }
+  });
+
+  app.post('/api/focus/tasks', async (req, res) => {
+    try {
+      const data = await handleUpsertFocusTask(req.body || {});
+      res.json(data);
+    } catch (err) {
+      const { status, body } = formatFocusError(err);
+      res.status(status).json(body);
+    }
+  });
+
+  app.delete('/api/focus/tasks', async (req, res) => {
+    try {
+      const id = typeof req.query.id === 'string' ? req.query.id : req.body?.id;
+      const data = await handleDeleteFocusTask(id);
+      res.json(data);
+    } catch (err) {
+      const { status, body } = formatFocusError(err);
+      res.status(status).json(body);
+    }
+  });
+
+  app.get('/api/focus/notes', async (req, res) => {
+    try {
+      const dateKey = typeof req.query.date === 'string' ? req.query.date : undefined;
+      const data = await handleGetFocusNote(dateKey);
+      res.json(data);
+    } catch (err) {
+      const { status, body } = formatFocusError(err);
+      res.status(status).json(body);
+    }
+  });
+
+  app.post('/api/focus/notes', async (req, res) => {
+    try {
+      const data = await handleUpsertFocusNote(req.body || {});
+      res.json(data);
+    } catch (err) {
+      const { status, body } = formatFocusError(err);
+      res.status(status).json(body);
+    }
+  });
+
+  // --- Catatan Mandiri routes ---
+  app.get('/api/notes', async (_req, res) => {
+    try {
+      const data = await handleListNotes();
+      res.json(data);
+    } catch (err) {
+      const { status, body } = formatNotesError(err);
+      res.status(status).json(body);
+    }
+  });
+
+  app.post('/api/notes', async (req, res) => {
+    try {
+      const data = await handleUpsertNote(req.body || {});
+      res.json(data);
+    } catch (err) {
+      const { status, body } = formatNotesError(err);
+      res.status(status).json(body);
+    }
+  });
+
+  app.delete('/api/notes', async (req, res) => {
+    try {
+      const id = typeof req.query.id === 'string' ? req.query.id : req.body?.id;
+      const data = await handleDeleteNote(id);
+      res.json(data);
+    } catch (err) {
+      const { status, body } = formatNotesError(err);
       res.status(status).json(body);
     }
   });

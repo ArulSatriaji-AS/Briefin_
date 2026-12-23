@@ -81,3 +81,54 @@ export interface AppSettings {
   farFieldMicDefault: boolean;
   requireConsentChecklist: boolean;
 }
+
+// --- Fokus Harian (Fase 1) ---
+export type FocusPriority = 'tinggi' | 'sedang' | 'rendah';
+export type FocusTimerMode = 'pomodoro' | 'custom' | 'stopwatch';
+export type FocusTimerPhase = 'focus' | 'break';
+
+export interface FocusTask {
+  id: string;
+  title: string;
+  priority: FocusPriority;
+  estimate_min: number;
+  is_done: number;
+  date_key: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FocusDailyNote {
+  date_key: string;
+  content: string;
+  updated_at: string;
+}
+
+export interface FocusTimerState {
+  mode: FocusTimerMode;
+  phase: FocusTimerPhase;
+  isRunning: boolean;
+  durationSec: number;
+  customMinutes: number;
+  pomodoroFocusMin: number;
+  pomodoroBreakMin: number;
+  remainingSec: number;
+  elapsedSec: number;
+  targetEndMs: number | null;
+  startedAtMs: number | null;
+  activeTaskId: string | null;
+  completedSessions: number;
+  sessionsDateKey: string;
+  updatedAt: string;
+}
+
+// --- Catatan Mandiri (Offline-First IndexedDB + Turso) ---
+export interface NoteItem {
+  id: string;
+  title: string;
+  content: string;
+  created_at: string;
+  updated_at: string;
+}
+
+
